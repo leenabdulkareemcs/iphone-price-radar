@@ -1,5 +1,5 @@
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy import Column, Integer, String, Float
+from sqlalchemy import Column, Integer, String, Float, DateTime, func
 
 
 class Base(DeclarativeBase):
@@ -27,3 +27,10 @@ class ProductDB(Base):
     product_url = Column(String, unique=True, nullable=False)
 
     asin = Column(String, unique=True, nullable=True)
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )

@@ -9,18 +9,91 @@ class AmazonCrawler:
     MAX_PRODUCTS = 200
     MAX_PAGES = 20  # safety cap so we never loop forever
 
+    # Books on Amazon are frequently assigned their ISBN-10 as the ASIN,
+    # instead of a standard Amazon-generated product ID. Real phone
+    # listings always have Amazon-generated ASINs that start with a
+    # letter (typically "B"). A purely-numeric ASIN is a strong,
+    # language-independent signal that a listing is a book - this
+    # catches title variations ("User Manual", "Beginner's Guide",
+    # "Tips & Tricks", etc.) that a keyword list could never fully
+    # anticipate, since it doesn't depend on wording at all.
+    ISBN_ASIN_PATTERN = re.compile(r"^\d{9}[\dXx]$")
+
+    def _is_book_asin(self, asin):
+        if not asin:
+            return False
+        return bool(self.ISBN_ASIN_PATTERN.match(asin))
+
     # Words that signal an accessory rather than an actual phone.
     # Checked case-insensitively against the product title.
     ACCESSORY_KEYWORDS = [
+        # English
         "case", "cover", "screen protector", "protector", "tempered glass",
         "glass", "charger", "cable", "adapter", "holder", "stand", "mount",
         "skin", "sticker", "lens protector", "camera protector", "strap",
         "pouch", "sleeve", "bumper", "kickstand", "wallet", "power bank",
         "powerbank", "earphone", "headphone", "airpods", "wireless charger",
         "car mount", "ring holder", "popsocket", "grip",
+        "controller", "gamepad", "joystick",
+        "watch", "smartwatch", "airtag", "tracker",
+        # VR/AR headsets and gaming accessories that merely list iPhone
+        # as one of several compatible devices (alongside consoles),
+        # rather than being an iPhone themselves:
+        "headset", "vr headset", "virtual reality", "augmented reality",
+        "playstation", "nintendo", "xbox", "steam deck",
+        # Arabic - same accessory categories as above, since Amazon.sa
+        # serves many listings in Arabic and the English keywords alone
+        # don't match them
+        "جراب",       # case
+        "غطاء",       # cover
+        "شفاف",       # transparent/clear (protectors, covers)
+        "زجاج",       # glass (screen protector)
+        "حماية",      # protection
+        "واقي",       # protector
+        "شاحن",       # charger
+        "كابل",       # cable
+        "سماعة",      # earphone/headphone
+        "سماعات",     # earphones/headphones
+        "حامل",       # holder
+        "مسند",       # stand/support
+        "لاصقة",      # sticker
+        "ساعة",       # watch
+        "نظارة",      # glasses/goggles (VR/AR headsets)
+        "بلاي ستيشن", # PlayStation
+        "نينتندو",    # Nintendo
+        "ستيم ديك",   # Steam Deck
     ]
 
-    def _is_accessory(self, title):
+    # Titles that mention "iphone" but are books, gift cards, or other
+    # non-phone products rather than accessories. Checked the same way.
+    NON_PHONE_KEYWORDS = [
+        "gift card", "gift voucher", "بطاقة هدايا", "قسيمة هدايا",
+        "for dummies", "the art of", "mastering the", "introduction to",
+        "sdk development", "photo techniques", "increasing productivity",
+        "book", "novel", "e-book", "ebook",
+    ]
+
+    # Real phone listings (even old/renewed ones) have consistently cost
+    # well over this in practice. Gift cards, books, and small accessories
+    # that slip past the keyword lists above are almost always priced
+    # far below it, so this catches them independently of the title text.
+    MIN_PLAUSIBLE_PHONE_PRICE = 400
+
+    def _is_iphone(self, title):
+        """
+        Positive check: the title must actually mention "iphone" (English)
+        or "ايفون" (Arabic) somewhere. Without this, any product Amazon's
+        search surfaces that isn't specifically caught by the accessory/
+        non-phone exclusion lists would slip through - including entirely
+        different phone brands shown as related or sponsored results.
+        """
+        if not title:
+            return False
+
+        title_lower = title.lower()
+        return "iphone" in title_lower or "ايفون" in title
+
+    def _is_accessory(self, title, price=None):
         if not title:
             return True  # no title at all — can't confirm it's a real phone, drop it
 
@@ -31,7 +104,16 @@ class AmazonCrawler:
         if "for iphone" in title_lower or "for apple iphone" in title_lower:
             return True
 
-        return any(keyword in title_lower for keyword in self.ACCESSORY_KEYWORDS)
+        if any(keyword in title_lower for keyword in self.ACCESSORY_KEYWORDS):
+            return True
+
+        if any(keyword in title_lower for keyword in self.NON_PHONE_KEYWORDS):
+            return True
+
+        if price is not None and price < self.MIN_PLAUSIBLE_PHONE_PRICE:
+            return True
+
+        return False
 
     def safe_text(self, locator):
         try:
@@ -124,15 +206,16 @@ class AmazonCrawler:
 
         with sync_playwright() as p:
 
-            browser = p.chromium.launch(headless=False)
-            page = browser.new_page()
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(locale="en-US")
+            page = context.new_page()
 
             for page_num in range(1, self.MAX_PAGES + 1):
 
                 if len(results) >= self.MAX_PRODUCTS:
                     break
 
-                url = f"{self.BASE_URL}/s?k={query}&page={page_num}"
+                url = f"{self.BASE_URL}/-/en/s?k={query}&page={page_num}"
                 page.goto(url, wait_until="domcontentloaded")
                 page.wait_for_timeout(random.randint(2000, 4000))
 
@@ -158,7 +241,14 @@ class AmazonCrawler:
                     if not product:
                         continue
 
-                    if self._is_accessory(product.title):
+                    if not self._is_iphone(product.title):
+                        continue
+
+                    if self._is_book_asin(product.asin):
+                        skipped_accessories += 1
+                        continue
+
+                    if self._is_accessory(product.title, product.price):
                         skipped_accessories += 1
                         continue
 

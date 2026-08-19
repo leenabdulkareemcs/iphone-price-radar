@@ -7,13 +7,19 @@ def save_products(products):
     Save products from any crawler
     (Amazon Product objects or Noon dictionaries)
     into PostgreSQL.
+
+    If a product already exists (matched by ASIN for Amazon, or by
+    product_url for Noon), its price/rating/reviews/image are
+    refreshed instead of being skipped - so re-crawling keeps prices
+    current rather than only ever inserting brand-new products.
     """
 
     db = SessionLocal()
 
     try:
 
-        saved = 0
+        inserted = 0
+        updated = 0
 
         for product in products:
 
@@ -42,14 +48,35 @@ def save_products(products):
             if not url:
                 continue
 
-            # Prevent duplicates using URL
-            exists = (
-                db.query(ProductDB)
-                .filter(ProductDB.product_url == url)
-                .first()
-            )
+            # Match existing rows:
+            # - Amazon products have a stable ASIN, so match on that
+            #   (product_url changes every search due to tracking params)
+            # - Noon products have no ASIN, so fall back to product_url
+            if asin:
+                existing = (
+                    db.query(ProductDB)
+                    .filter(ProductDB.asin == asin)
+                    .first()
+                )
+            else:
+                existing = (
+                    db.query(ProductDB)
+                    .filter(ProductDB.product_url == url)
+                    .first()
+                )
 
-            if exists:
+            if existing:
+                existing.name = title
+                existing.price = price
+                existing.rating = rating
+                existing.reviews = reviews
+                existing.image = image
+                # product_url is deliberately left as-is for Amazon rows,
+                # since it changes on every crawl due to tracking params
+                # and isn't the identity we matched on (asin is).
+                if not asin:
+                    existing.product_url = url
+                updated += 1
                 continue
 
             new_product = ProductDB(
@@ -64,11 +91,11 @@ def save_products(products):
             )
 
             db.add(new_product)
-            saved += 1
+            inserted += 1
 
         db.commit()
 
-        print(f"\n✅ Saved {saved} new products to PostgreSQL.")
+        print(f"\n✅ {inserted} new product(s) inserted, {updated} existing product(s) refreshed.")
 
     except Exception as e:
 

@@ -10,6 +10,7 @@ MAX_PAGES = 5
 MAX_PRODUCTS = 200
 
 BANNED_WORDS = [
+    # English
     "case",
     "cover",
     "charger",
@@ -23,6 +24,41 @@ BANNED_WORDS = [
     "cable",
     "adapter",
     "power bank",
+    "controller",
+    "gamepad",
+    "joystick",
+    # Non-phone products that mention "iphone" in the title (books,
+    # gift cards) rather than being an accessory for one:
+    "gift card",
+    "gift voucher",
+    "بطاقة هدايا",
+    "قسيمة هدايا",
+    "for dummies",
+    "the art of",
+    "mastering the",
+    "introduction to",
+    "sdk development",
+    "photo techniques",
+    "increasing productivity",
+    "book",
+    "novel",
+    "e-book",
+    "ebook",
+    # Arabic accessory terms - same categories as the English list above,
+    # since Noon also serves many listings in Arabic
+    "جراب",       # case
+    "غطاء",       # cover
+    "شفاف",       # transparent/clear (protectors, covers)
+    "زجاج",       # glass (screen protector)
+    "حماية",      # protection
+    "واقي",       # protector
+    "شاحن",       # charger
+    "كابل",       # cable
+    "سماعة",      # earphone/headphone
+    "سماعات",     # earphones/headphones
+    "حامل",       # holder
+    "مسند",       # stand/support
+    "لاصقة",      # sticker
 ]
 
 
@@ -88,7 +124,7 @@ class NoonCrawler:
         with sync_playwright() as p:
 
             browser = p.chromium.launch(
-                headless=False,
+                headless=True,
                 slow_mo=50
             )
 
